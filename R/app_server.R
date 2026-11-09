@@ -10,6 +10,7 @@ app_server <- function(input, output, session) {
   state <- shiny::reactiveValues(
     results = NULL,
     results_stale = FALSE,
+    calculation_running = FALSE,
     route = NULL,
     calculation_locations = NULL,
     calculation_departure = NULL,
@@ -52,7 +53,16 @@ app_server <- function(input, output, session) {
   })
 
   output$metrics <- shiny::renderUI({
-    shiny::req(state$results)
+    if (is.null(state$results)) {
+      return(shiny::div(
+        class = "metrics-empty",
+        if (isTRUE(state$calculation_running)) {
+          "Calculando os indicadores de acessibilidade…"
+        } else {
+          "Os indicadores serão calculados ao abrir esta aba. Você também pode iniciar o cálculo pelo botão no painel lateral."
+        }
+      ))
+    }
     if (isTRUE(state$results_stale)) {
       return(shiny::div("Recalcule os indicadores após alterar as categorias ou os pontos de interesse."))
     }
@@ -414,7 +424,11 @@ app_server <- function(input, output, session) {
     map
   })
 
-  shiny::observeEvent(input$calculate, {
+  run_accessibility_calculation <- function() {
+    shiny::req(input$analysis_mode)
+    if (isTRUE(state$calculation_running)) return(invisible(NULL))
+    state$calculation_running <- TRUE
+    on.exit(state$calculation_running <- FALSE, add = TRUE)
     shiny::req(input$analysis_mode)
     shiny::withProgress(message = "Calculando indicadores", value = 0, {
       tryCatch({
@@ -474,7 +488,18 @@ app_server <- function(input, output, session) {
         shiny::showNotification(state$status, type = "error", duration = NULL)
       })
     })
-  })
+  }
+
+  shiny::observeEvent(input$calculate, {
+    run_accessibility_calculation()
+  }, ignoreInit = TRUE)
+
+  shiny::observeEvent(input$results_tabs, {
+    if (identical(input$results_tabs, "Tabela") &&
+        (is.null(state$results) || isTRUE(state$results_stale))) {
+      run_accessibility_calculation()
+    }
+  }, ignoreInit = TRUE)
 
   shiny::observeEvent(input$calculate_route, {
     shiny::req(input$route_origin, input$route_destination, input$route_mode)

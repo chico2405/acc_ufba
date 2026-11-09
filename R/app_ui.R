@@ -85,6 +85,7 @@ build_v0_ui <- function(config = v0_config, buildings = NULL) {
           .table-wrap { overflow-x: auto; max-height: 70vh; }
           .table { background: #fff; font-size: 12px; }
           .metrics-stale { color: #9b4b00; font-weight: 600; }
+          .metrics-empty { padding: 18px; border: 1px solid #d7e2ee; border-radius: 6px; background: #fff; color: #35485f; }
           .metric-detail-trigger { border: 0; padding: 2px 5px; background: transparent; color: #1f5da8; cursor: pointer; font: inherit; }
           .metric-detail-trigger:hover, .metric-detail-trigger:focus { text-decoration: underline; color: #123054; }
           .metric-detail-trigger:disabled { color: #68778a; cursor: default; text-decoration: none; }
