@@ -1,0 +1,12 @@
+data/network/network.dat
+data/network/*.mapdb*
+data/network/r5r-log*
+data/network/r5rlog*
+data/network/network_settings.json
+data/network/gtfs_errors.csv
+data/network/*.zip
+!data/network/buzufba_gtfs.zip
+outputs/*
+!outputs/.gitkeep
+.Rhistory
+.Rproj.user/
