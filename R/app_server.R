@@ -33,6 +33,7 @@ app_server <- function(input, output, session) {
     detail_context = NULL,
     stop_travel_times = NULL,
     stop_travel_time_matrix = NULL,
+    stop_isochrones = NULL,
     stop_travel_times_origin = NULL,
     stop_travel_times_departure = NULL,
     stop_travel_times_status = "Selecione uma parada de origem e calcule os tempos.",
@@ -131,13 +132,32 @@ app_server <- function(input, output, session) {
   output$stop_travel_times_status <- shiny::renderText(state$stop_travel_times_status)
 
   output$stop_travel_times_table <- shiny::renderTable({
-    state$stop_travel_times
+    times <- state$stop_travel_times
+    if (is.null(times) || nrow(times) == 0L || is.null(input$travel_time_cutoff)) {
+      return(times)
+    }
+    times |>
+      dplyr::filter(`Tempo (min)` <= as.numeric(input$travel_time_cutoff))
   }, striped = TRUE, bordered = FALSE, spacing = "s", rownames = FALSE)
 
   output$stop_travel_times_map <- leaflet::renderLeaflet({
     stops <- transit_layers$stops
     if (nrow(stops) == 0L) return(leaflet::leaflet())
     times <- state$stop_travel_time_matrix
+    isochrones <- state$stop_isochrones
+    colors_by_cutoff <- c(
+      `5` = "#5ab45a", `10` = "#9fcd55", `15` = "#f1df65",
+      `25` = "#ffc44f", `30` = "#ff9145", `45` = "#f05235",
+      `60` = "#c9272c"
+    )
+    if (!is.null(isochrones) && nrow(isochrones)) {
+      isochrones <- sf::st_transform(isochrones, 4326)
+      cutoff_values <- sort(unique(as.integer(isochrones$isochrone)))
+      bounds <- sf::st_bbox(isochrones)
+    } else {
+      cutoff_values <- integer()
+      bounds <- sf::st_bbox(stops)
+    }
     if (!is.null(times) && nrow(times)) {
       stops <- dplyr::left_join(
         stops,
@@ -158,12 +178,42 @@ app_server <- function(input, output, session) {
       time_palette <- NULL
       fills <- rep("#aab4c2", nrow(stops))
     }
-    bounds <- sf::st_bbox(stops)
     map <- leaflet::leaflet() |>
       leaflet::addTiles(
         urlTemplate = "https://tiles.stadiamaps.com/tiles/alidade_smooth/{z}/{x}/{y}{r}.png",
         attribution = "&copy; <a href='https://stadiamaps.com/attribution/'>Stadia Maps</a> &copy; OpenStreetMap contributors"
-      ) |>
+      )
+
+    if (length(cutoff_values)) {
+      for (cutoff in sort(cutoff_values, decreasing = TRUE)) {
+        band <- isochrones[as.integer(isochrones$isochrone) == cutoff, , drop = FALSE]
+        color <- if (as.character(cutoff) %in% names(colors_by_cutoff)) {
+          colors_by_cutoff[[as.character(cutoff)]]
+        } else {
+          "#d94732"
+        }
+        map <- map |> leaflet::addPolygons(
+          data = band, group = paste(cutoff, "min"),
+          color = "#ffffff", weight = 0.7, opacity = 0.85,
+          fillColor = color, fillOpacity = 0.62,
+          label = paste("Até", cutoff, "minutos")
+        )
+      }
+      selected_cutoff <- suppressWarnings(as.integer(input$travel_time_cutoff))
+      if (length(selected_cutoff) == 1L && !is.na(selected_cutoff) && selected_cutoff %in% cutoff_values) {
+        selected_area <- isochrones[
+          as.integer(isochrones$isochrone) == selected_cutoff, , drop = FALSE
+        ]
+        map <- map |> leaflet::addPolygons(
+          data = selected_area, group = "Limite selecionado",
+          color = "#7046a8", weight = 3, opacity = 1,
+          fill = FALSE, fillOpacity = 0,
+          label = paste("Limite selecionado:", selected_cutoff, "minutos")
+        )
+      }
+    }
+
+    map <- map |>
       leaflet::addCircleMarkers(
         data = stops, radius = 7, color = "#263b50", weight = 1.2,
         fillColor = fills, fillOpacity = 0.9,
@@ -174,10 +224,13 @@ app_server <- function(input, output, session) {
         )
       ) |>
       leaflet::fitBounds(bounds[["xmin"]], bounds[["ymin"]], bounds[["xmax"]], bounds[["ymax"]])
-    if (!is.null(time_palette)) {
+    if (length(cutoff_values)) {
+      present_cutoffs <- cutoff_values[as.character(cutoff_values) %in% names(colors_by_cutoff)]
       map <- map |> leaflet::addLegend(
-        position = "bottomleft", pal = time_palette, values = reachable,
-        title = "Minutos · mediana R5", labFormat = leaflet::labelFormat(digits = 0)
+        position = "bottomleft",
+        colors = unname(colors_by_cutoff[as.character(present_cutoffs)]),
+        labels = paste(present_cutoffs, "min"), title = "Tempo de viagem",
+        opacity = 0.75
       )
     }
     map
@@ -198,6 +251,9 @@ app_server <- function(input, output, session) {
       }
       departure <- experimental_tuesday(input$travel_time_departure)
       state$stop_travel_times_status <- "Calculando tempos no R5…"
+      state$stop_isochrones <- NULL
+      state$stop_travel_time_matrix <- NULL
+      state$stop_travel_times <- NULL
       network <- network_cache$get()
       times <- r5r::travel_time_matrix(
         r5r_network = network,
@@ -207,7 +263,7 @@ app_server <- function(input, output, session) {
         departure_datetime = departure,
         time_window = 1L,
         percentiles = 50L,
-        max_trip_duration = 120L,
+        max_trip_duration = 60L,
         verbose = FALSE
       ) |>
         as.data.frame() |>
@@ -217,6 +273,23 @@ app_server <- function(input, output, session) {
           by = c("to_id" = "stop_id")
         ) |>
         dplyr::arrange(travel_time_p50, stop_name)
+      isochrones <- r5r::isochrone(
+        r5r_network = network,
+        origins = origin,
+        mode = c("WALK", "TRANSIT"),
+        cutoffs = c(5L, 10L, 15L, 25L, 30L, 45L, 60L),
+        departure_datetime = departure,
+        time_window = 1L,
+        max_walk_time = 30L,
+        polygon_output = TRUE,
+        zoom = 10L,
+        progress = FALSE,
+        verbose = FALSE
+      )
+      if (!inherits(isochrones, "sf") || nrow(isochrones) == 0L) {
+        stop("O R5 não retornou polígonos de tempo para esta parada e horário.", call. = FALSE)
+      }
+      state$stop_isochrones <- isochrones
       state$stop_travel_time_matrix <- times
       state$stop_travel_times <- times |>
         dplyr::filter(is.finite(travel_time_p50)) |>
@@ -225,9 +298,12 @@ app_server <- function(input, output, session) {
       state$stop_travel_times_departure <- departure
       state$stop_travel_times_status <- paste0(
         "Terça-feira, ", format(departure, "%d/%m/%Y às %H:%M", tz = v0_config$timezone),
-        " · ", nrow(state$stop_travel_times), " paradas alcançáveis. Mediana estimada pelo R5; inclui caminhada e espera."
+        " · Faixas de 5 a 60 minutos; a tabela lista as paradas alcançadas dentro do limite escolhido."
       )
     }, error = function(error) {
+      state$stop_isochrones <- NULL
+      state$stop_travel_time_matrix <- NULL
+      state$stop_travel_times <- NULL
       state$stop_travel_times_status <- paste(
         "Falha no cálculo:", clean_error_message(error)
       )

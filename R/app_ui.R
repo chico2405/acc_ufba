@@ -226,7 +226,7 @@ build_v0_ui <- function(config = v0_config, buildings = NULL) {
           "Experimentos GeoReDUS",
           shiny::p(class = "opportunity-help", paste(
             "Protótipos inspirados nas camadas Partidas por Hora (Estações) e Tempos de viagem (Indicadores).",
-            "As contagens usam o calendário ativo do GTFS; os tempos são estimados pelo R5."
+            "As contagens usam o calendário ativo do GTFS. Em Tempos de viagem, o R5 desenha as áreas alcançáveis por faixas de minutos e lista as paradas dentro da área."
           )),
           shiny::tabsetPanel(
             id = "georedus_experiment_tabs",
@@ -272,6 +272,14 @@ build_v0_ui <- function(config = v0_config, buildings = NULL) {
                     ),
                     selected = "10:40"
                   ),
+                  shiny::selectInput(
+                    "travel_time_cutoff", "Destacar limite no mapa",
+                    choices = stats::setNames(
+                      c("15", "30", "45", "60"),
+                      paste(c(15, 30, 45, 60), "minutos")
+                    ),
+                    selected = "30"
+                  ),
                   shiny::actionButton(
                     "calculate_stop_travel_times", "Calcular tempos de viagem",
                     class = "btn-primary", width = "100%"
@@ -282,7 +290,7 @@ build_v0_ui <- function(config = v0_config, buildings = NULL) {
                 shiny::column(
                   8,
                   shinydashboard::box(
-                    title = "Tempo estimado até as paradas BUZUFBA",
+                    title = "Área alcançável por tempo de viagem",
                     width = 12, status = "primary", solidHeader = TRUE,
                     leaflet::leafletOutput("stop_travel_times_map", height = "62vh")
                   )
