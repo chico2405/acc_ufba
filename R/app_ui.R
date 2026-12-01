@@ -251,7 +251,7 @@ build_v0_ui <- function(config = v0_config, buildings = NULL) {
                 shiny::column(
                   8,
                   shinydashboard::box(
-                    title = "Partidas agendadas por parada",
+                    title = "Partidas por hora · hexágonos",
                     width = 12, status = "primary", solidHeader = TRUE,
                     leaflet::leafletOutput("hourly_departures_map", height = "62vh")
                   )

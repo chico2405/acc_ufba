@@ -1,6 +1,9 @@
 app_server <- function(input, output, session) {
   buildings <- load_buildings()
   transit_layers <- load_gtfs_layers()
+  departure_hex_grid <- make_departure_hex_grid(
+    transit_layers$stops, cellsize_m = 350, padding_m = 700
+  )
   network_cache <- new_r5_network_cache()
   detail_time_cache <- new.env(parent = emptyenv())
   opportunity_cutoffs <- c(5L, 10L, 15L, 25L, 30L, 45L)
@@ -54,6 +57,10 @@ app_server <- function(input, output, session) {
     )
   })
 
+  hourly_departure_hexes <- shiny::reactive({
+    aggregate_departures_to_hexes(departure_hex_grid, hourly_departures())
+  })
+
   output$hourly_departures_status <- shiny::renderText({
     data <- hourly_departures()
     date <- as.Date(experimental_tuesday("10:40"), tz = v0_config$timezone)
@@ -76,45 +83,44 @@ app_server <- function(input, output, session) {
   }, striped = TRUE, bordered = FALSE, spacing = "s", rownames = FALSE)
 
   output$hourly_departures_map <- leaflet::renderLeaflet({
-    data <- transit_layers$stops
-    if (nrow(data) == 0L) return(leaflet::leaflet())
-    counts <- hourly_departures()
-    if (!is.null(counts) && nrow(counts)) {
-      data <- dplyr::left_join(data, dplyr::select(counts, stop_id, partidas), by = "stop_id")
-    } else {
-      data$partidas <- 0L
+    stops <- transit_layers$stops
+    hexes <- hourly_departure_hexes()
+    if (nrow(stops) == 0L || is.null(hexes) || nrow(hexes) == 0L) {
+      return(leaflet::leaflet())
     }
-    data$partidas <- tidyr::replace_na(data$partidas, 0L)
-    max_count <- max(data$partidas, na.rm = TRUE)
-    if (max_count > 0) {
-      palette <- leaflet::colorNumeric(
-        viridisLite::viridis(256, option = "C"), domain = c(0, max_count),
-        na.color = "#aab4c2"
-      )
-      fill <- palette(data$partidas)
-    } else {
-      palette <- NULL
-      fill <- rep("#aab4c2", nrow(data))
-    }
-    bounds <- sf::st_bbox(data)
+    positive_counts <- hexes$partidas[hexes$partidas > 0L]
+    max_count <- max(c(1L, positive_counts))
+    palette <- leaflet::colorNumeric(
+      palette = c("#fff3bd", "#ffce67", "#ff9146", "#d73027"),
+      domain = c(0, max_count), na.color = "#dfe5e8"
+    )
+    hexes$fill_color <- palette(hexes$partidas)
+    bounds <- sf::st_bbox(hexes)
     map <- leaflet::leaflet() |>
       leaflet::addTiles(
         urlTemplate = "https://tiles.stadiamaps.com/tiles/alidade_smooth/{z}/{x}/{y}{r}.png",
         attribution = "&copy; <a href='https://stadiamaps.com/attribution/'>Stadia Maps</a> &copy; OpenStreetMap contributors"
       ) |>
+      leaflet::addPolygons(
+        data = hexes, group = "Partidas por hora · hexágonos",
+        color = "#ffffff", weight = 0.7, opacity = 0.85,
+        fillColor = ~fill_color, fillOpacity = 0.82,
+        label = ~paste0(
+          partidas, " partidas/hora · ", numero_paradas,
+          ifelse(numero_paradas == 1L, " parada", " paradas"),
+          ifelse(numero_paradas > 0L, paste0(": ", nomes_paradas), "")
+        )
+      ) |>
       leaflet::addCircleMarkers(
-        data = data, radius = ~pmin(14, 4 + sqrt(partidas) * 2),
-        color = "#263b50", weight = 1.2, fillColor = fill, fillOpacity = 0.9,
-        label = ~paste0(stop_name, " · ", partidas, " partidas")
+        data = stops, radius = 4,
+        color = "#263b50", weight = 0.8, fillColor = "#397fca", fillOpacity = 0.9,
+        label = ~paste0("Parada BUZUFBA · ", stop_name)
       ) |>
       leaflet::fitBounds(bounds[["xmin"]], bounds[["ymin"]], bounds[["xmax"]], bounds[["ymax"]])
-    if (!is.null(palette)) {
-      map <- map |> leaflet::addLegend(
-        position = "bottomleft", pal = palette, values = c(0, max_count),
-        title = "Partidas por parada", labFormat = leaflet::labelFormat(digits = 0)
-      )
-    }
-    map
+    map |> leaflet::addLegend(
+      position = "bottomleft", pal = palette, values = c(0, max_count),
+      title = "Partidas por hora", labFormat = leaflet::labelFormat(digits = 0)
+    )
   })
 
   output$travel_time_origin_ui <- shiny::renderUI({
