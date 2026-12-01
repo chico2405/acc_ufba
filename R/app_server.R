@@ -31,6 +31,11 @@ app_server <- function(input, output, session) {
     calculation_mode = NULL,
     detail_destinations = NULL,
     detail_context = NULL,
+    stop_travel_times = NULL,
+    stop_travel_time_matrix = NULL,
+    stop_travel_times_origin = NULL,
+    stop_travel_times_departure = NULL,
+    stop_travel_times_status = "Selecione uma parada de origem e calcule os tempos.",
     categories = load_building_categories(buildings$points),
     status = tryCatch(
       paste0("Pronto. Rede OSM: ", basename(network_inputs()$osm)),
@@ -38,6 +43,197 @@ app_server <- function(input, output, session) {
     ),
     metric_columns = character()
   )
+
+  experimental_tuesday <- function(clock_time) {
+    next_tuesday_at(clock_time)
+  }
+
+  hourly_departures <- shiny::reactive({
+    shiny::req(input$departure_hour, input$departure_line)
+    date <- as.Date(experimental_tuesday("10:40"), tz = v0_config$timezone)
+    gtfs_departures_by_stop(
+      gtfs_feed_files(), date, as.integer(input$departure_hour), input$departure_line
+    )
+  })
+
+  output$hourly_departures_status <- shiny::renderText({
+    data <- hourly_departures()
+    date <- as.Date(experimental_tuesday("10:40"), tz = v0_config$timezone)
+    if (is.null(data) || nrow(data) == 0L) {
+      return(paste("Sem serviço GTFS ativo na terça-feira", format(date, "%d/%m/%Y"), "para esse filtro."))
+    }
+    paste0(
+      "Terça-feira, ", format(date, "%d/%m/%Y"), " · ",
+      sprintf("%02d:00–%02d:59", as.integer(input$departure_hour), as.integer(input$departure_hour)),
+      " · ", sum(data$partidas), " partidas agendadas nas paradas exibidas."
+    )
+  })
+
+  output$hourly_departures_table <- shiny::renderTable({
+    data <- hourly_departures()
+    if (is.null(data) || nrow(data) == 0L) return(data.frame())
+    data |>
+      dplyr::arrange(dplyr::desc(partidas), stop_name) |>
+      dplyr::transmute(Parada = stop_name, Partidas = as.integer(partidas))
+  }, striped = TRUE, bordered = FALSE, spacing = "s", rownames = FALSE)
+
+  output$hourly_departures_map <- leaflet::renderLeaflet({
+    data <- transit_layers$stops
+    if (nrow(data) == 0L) return(leaflet::leaflet())
+    counts <- hourly_departures()
+    if (!is.null(counts) && nrow(counts)) {
+      data <- dplyr::left_join(data, dplyr::select(counts, stop_id, partidas), by = "stop_id")
+    } else {
+      data$partidas <- 0L
+    }
+    data$partidas <- tidyr::replace_na(data$partidas, 0L)
+    max_count <- max(data$partidas, na.rm = TRUE)
+    if (max_count > 0) {
+      palette <- leaflet::colorNumeric(
+        viridisLite::viridis(256, option = "C"), domain = c(0, max_count),
+        na.color = "#aab4c2"
+      )
+      fill <- palette(data$partidas)
+    } else {
+      palette <- NULL
+      fill <- rep("#aab4c2", nrow(data))
+    }
+    bounds <- sf::st_bbox(data)
+    map <- leaflet::leaflet() |>
+      leaflet::addTiles(
+        urlTemplate = "https://tiles.stadiamaps.com/tiles/alidade_smooth/{z}/{x}/{y}{r}.png",
+        attribution = "&copy; <a href='https://stadiamaps.com/attribution/'>Stadia Maps</a> &copy; OpenStreetMap contributors"
+      ) |>
+      leaflet::addCircleMarkers(
+        data = data, radius = ~pmin(14, 4 + sqrt(partidas) * 2),
+        color = "#263b50", weight = 1.2, fillColor = fill, fillOpacity = 0.9,
+        label = ~paste0(stop_name, " · ", partidas, " partidas")
+      ) |>
+      leaflet::fitBounds(bounds[["xmin"]], bounds[["ymin"]], bounds[["xmax"]], bounds[["ymax"]])
+    if (!is.null(palette)) {
+      map <- map |> leaflet::addLegend(
+        position = "bottomleft", pal = palette, values = c(0, max_count),
+        title = "Partidas por parada", labFormat = leaflet::labelFormat(digits = 0)
+      )
+    }
+    map
+  })
+
+  output$travel_time_origin_ui <- shiny::renderUI({
+    stops <- transit_layers$stops
+    shiny::selectInput(
+      "travel_time_origin", "Parada de origem",
+      choices = stats::setNames(stops$stop_id, stops$stop_name),
+      selected = if (nrow(stops)) stops$stop_id[[1L]] else NULL
+    )
+  })
+
+  output$stop_travel_times_status <- shiny::renderText(state$stop_travel_times_status)
+
+  output$stop_travel_times_table <- shiny::renderTable({
+    state$stop_travel_times
+  }, striped = TRUE, bordered = FALSE, spacing = "s", rownames = FALSE)
+
+  output$stop_travel_times_map <- leaflet::renderLeaflet({
+    stops <- transit_layers$stops
+    if (nrow(stops) == 0L) return(leaflet::leaflet())
+    times <- state$stop_travel_time_matrix
+    if (!is.null(times) && nrow(times)) {
+      stops <- dplyr::left_join(
+        stops,
+        dplyr::select(times, to_id, travel_time_p50),
+        by = c("stop_id" = "to_id")
+      )
+    } else {
+      stops$travel_time_p50 <- NA_real_
+    }
+    reachable <- stops$travel_time_p50[is.finite(stops$travel_time_p50)]
+    if (length(reachable)) {
+      time_palette <- leaflet::colorNumeric(
+        viridisLite::viridis(256, option = "D"), domain = range(reachable),
+        na.color = "#aab4c2"
+      )
+      fills <- time_palette(stops$travel_time_p50)
+    } else {
+      time_palette <- NULL
+      fills <- rep("#aab4c2", nrow(stops))
+    }
+    bounds <- sf::st_bbox(stops)
+    map <- leaflet::leaflet() |>
+      leaflet::addTiles(
+        urlTemplate = "https://tiles.stadiamaps.com/tiles/alidade_smooth/{z}/{x}/{y}{r}.png",
+        attribution = "&copy; <a href='https://stadiamaps.com/attribution/'>Stadia Maps</a> &copy; OpenStreetMap contributors"
+      ) |>
+      leaflet::addCircleMarkers(
+        data = stops, radius = 7, color = "#263b50", weight = 1.2,
+        fillColor = fills, fillOpacity = 0.9,
+        label = ~ifelse(
+          is.finite(travel_time_p50),
+          paste0(stop_name, " · ", round(travel_time_p50, 1), " min"),
+          paste0(stop_name, " · não alcançada")
+        )
+      ) |>
+      leaflet::fitBounds(bounds[["xmin"]], bounds[["ymin"]], bounds[["xmax"]], bounds[["ymax"]])
+    if (!is.null(time_palette)) {
+      map <- map |> leaflet::addLegend(
+        position = "bottomleft", pal = time_palette, values = reachable,
+        title = "Minutos · mediana R5", labFormat = leaflet::labelFormat(digits = 0)
+      )
+    }
+    map
+  })
+
+  shiny::observeEvent(input$calculate_stop_travel_times, {
+    shiny::req(input$travel_time_origin, input$travel_time_departure)
+    tryCatch({
+      origin <- transit_layers$stops |>
+        dplyr::filter(stop_id == input$travel_time_origin) |>
+        sf::st_drop_geometry() |>
+        dplyr::transmute(id = stop_id, lon = stop_lon, lat = stop_lat)
+      destinations <- transit_layers$stops |>
+        sf::st_drop_geometry() |>
+        dplyr::transmute(id = stop_id, lon = stop_lon, lat = stop_lat)
+      if (nrow(origin) != 1L || nrow(destinations) == 0L) {
+        stop("Não foi possível localizar a parada de origem ou os destinos.", call. = FALSE)
+      }
+      departure <- experimental_tuesday(input$travel_time_departure)
+      state$stop_travel_times_status <- "Calculando tempos no R5…"
+      network <- network_cache$get()
+      times <- r5r::travel_time_matrix(
+        r5r_network = network,
+        origins = origin,
+        destinations = destinations,
+        mode = c("WALK", "TRANSIT"),
+        departure_datetime = departure,
+        time_window = 1L,
+        percentiles = 50L,
+        max_trip_duration = 120L,
+        verbose = FALSE
+      ) |>
+        as.data.frame() |>
+        dplyr::filter(from_id == input$travel_time_origin) |>
+        dplyr::inner_join(
+          dplyr::select(sf::st_drop_geometry(transit_layers$stops), stop_id, stop_name),
+          by = c("to_id" = "stop_id")
+        ) |>
+        dplyr::arrange(travel_time_p50, stop_name)
+      state$stop_travel_time_matrix <- times
+      state$stop_travel_times <- times |>
+        dplyr::filter(is.finite(travel_time_p50)) |>
+        dplyr::transmute(Parada = stop_name, `Tempo (min)` = round(travel_time_p50, 1))
+      state$stop_travel_times_origin <- input$travel_time_origin
+      state$stop_travel_times_departure <- departure
+      state$stop_travel_times_status <- paste0(
+        "Terça-feira, ", format(departure, "%d/%m/%Y às %H:%M", tz = v0_config$timezone),
+        " · ", nrow(state$stop_travel_times), " paradas alcançáveis. Mediana estimada pelo R5; inclui caminhada e espera."
+      )
+    }, error = function(error) {
+      state$stop_travel_times_status <- paste(
+        "Falha no cálculo:", clean_error_message(error)
+      )
+      shiny::showNotification(state$stop_travel_times_status, type = "error", duration = NULL)
+    })
+  }, ignoreInit = TRUE)
 
   existing_opportunity_sites <- function() {
     points <- current_points()

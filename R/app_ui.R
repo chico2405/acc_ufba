@@ -221,6 +221,75 @@ build_v0_ui <- function(config = v0_config, buildings = NULL) {
             shiny::tableOutput("opportunity_coverage"),
             shiny::uiOutput("opportunity_building_list")
           )
+        ),
+        shiny::tabPanel(
+          "Experimentos GeoReDUS",
+          shiny::p(class = "opportunity-help", paste(
+            "Protótipos inspirados nas camadas Partidas por Hora (Estações) e Tempos de viagem (Indicadores).",
+            "As contagens usam o calendário ativo do GTFS; os tempos são estimados pelo R5."
+          )),
+          shiny::tabsetPanel(
+            id = "georedus_experiment_tabs",
+            shiny::tabPanel(
+              "Partidas por hora",
+              shiny::fluidRow(
+                shiny::column(
+                  4,
+                  shiny::selectInput(
+                    "departure_hour", "Hora de partida",
+                    choices = stats::setNames(0:23, sprintf("%02d:00–%02d:59", 0:23, 0:23)),
+                    selected = "10"
+                  ),
+                  shiny::selectInput(
+                    "departure_line", "Linha BUZUFBA",
+                    choices = c("Todas as linhas" = "all", stats::setNames(paste0("B", 1:5), paste0("Linha B", 1:5))),
+                    selected = "all"
+                  ),
+                  shiny::textOutput("hourly_departures_status"),
+                  shiny::div(class = "table-wrap", shiny::tableOutput("hourly_departures_table"))
+                ),
+                shiny::column(
+                  8,
+                  shinydashboard::box(
+                    title = "Partidas agendadas por parada",
+                    width = 12, status = "primary", solidHeader = TRUE,
+                    leaflet::leafletOutput("hourly_departures_map", height = "62vh")
+                  )
+                )
+              )
+            ),
+            shiny::tabPanel(
+              "Tempos de viagem",
+              shiny::fluidRow(
+                shiny::column(
+                  4,
+                  shiny::uiOutput("travel_time_origin_ui"),
+                  shiny::selectInput(
+                    "travel_time_departure", "Horário de partida",
+                    choices = stats::setNames(
+                      sprintf("%02d:%02d", rep(0:23, each = 6), rep(seq(0, 50, 10), 24)),
+                      sprintf("%02d:%02d", rep(0:23, each = 6), rep(seq(0, 50, 10), 24))
+                    ),
+                    selected = "10:40"
+                  ),
+                  shiny::actionButton(
+                    "calculate_stop_travel_times", "Calcular tempos de viagem",
+                    class = "btn-primary", width = "100%"
+                  ),
+                  shiny::textOutput("stop_travel_times_status"),
+                  shiny::div(class = "table-wrap", shiny::tableOutput("stop_travel_times_table"))
+                ),
+                shiny::column(
+                  8,
+                  shinydashboard::box(
+                    title = "Tempo estimado até as paradas BUZUFBA",
+                    width = 12, status = "primary", solidHeader = TRUE,
+                    leaflet::leafletOutput("stop_travel_times_map", height = "62vh")
+                  )
+                )
+              )
+            )
+          )
         )
       )
     )

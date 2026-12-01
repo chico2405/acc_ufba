@@ -104,3 +104,24 @@ next_tuesday_1040 <- function(timezone = v0_config$timezone) {
   }
   datetime
 }
+
+next_tuesday_at <- function(clock_time = "10:40", timezone = v0_config$timezone) {
+  if (length(clock_time) != 1L || !grepl("^(?:[01][0-9]|2[0-3]):[0-5][0-9]$", clock_time)) {
+    stop("Horário inválido; use HH:MM.", call. = FALSE)
+  }
+  today <- as.Date(format(Sys.time(), "%Y-%m-%d", tz = timezone))
+  weekday <- as.POSIXlt(today, tz = timezone)$wday
+  date <- today + ((2L - weekday) %% 7L)
+  datetime <- as.POSIXct(
+    paste(date, paste0(clock_time, ":00")),
+    format = "%Y-%m-%d %H:%M:%S", tz = timezone
+  )
+  if (datetime <= Sys.time()) {
+    date <- date + 7L
+    datetime <- as.POSIXct(
+      paste(date, paste0(clock_time, ":00")),
+      format = "%Y-%m-%d %H:%M:%S", tz = timezone
+    )
+  }
+  datetime
+}

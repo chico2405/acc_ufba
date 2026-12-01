@@ -12,6 +12,8 @@ Aplicação Shiny para visualizar as edificações da UFBA e calcular indicadore
 
 A interface permite também escolher uma origem, um destino e traçar um itinerário de caminhada ou carro; o itinerário de ônibus aparece quando houver GTFS.
 
+A aba **Experimentos GeoReDUS** reúne dois protótipos de visualização baseados nas camadas **Partidas por Hora** e **Tempos de viagem**. Partidas por hora conta os embarques programados em cada parada na hora escolhida, considerando os serviços ativos na próxima terça-feira e permitindo filtrar as linhas B1–B5. Tempos de viagem permite escolher uma parada de origem e um horário; o R5 estima o tempo mediano até as demais paradas, incluindo caminhada e espera. Esses painéis são experimentais e não alteram os indicadores da análise principal.
+
 ## Executar
 
 Instale as dependências em R:
