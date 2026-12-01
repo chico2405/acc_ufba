@@ -9,9 +9,6 @@ app_server <- function(input, output, session) {
     ru = "Refeitório universitário",
     biblioteca = "Biblioteca"
   )
-  opportunity_type_colors <- c(
-    centro_convivencia = "#009E73", ru = "#D55E00", biblioteca = "#7254B3"
-  )
   current_points <- shiny::reactive({
     apply_building_categories(buildings$points, state$categories)
   })
@@ -854,10 +851,7 @@ app_server <- function(input, output, session) {
     point_palette <- if (has_metric) {
       metric_palette(metric_values)
     } else {
-      colors <- rep("#397fca", nrow(points_for_map))
-      colors[points_for_map$ru == 1L] <- "#e87535"
-      colors[points_for_map$bibliotecas == 1L] <- "#7254b3"
-      colors
+      rep("#397fca", nrow(points_for_map))
     }
     map <- map |>
       leaflet::addCircleMarkers(
@@ -931,14 +925,6 @@ app_server <- function(input, output, session) {
   output$opportunities_map <- leaflet::renderLeaflet({
     points <- current_points()
     bbox <- sf::st_bbox(points)
-    point_categories <- state$categories[points$id]
-    points$opportunity_color <- vapply(point_categories, function(categories) {
-      selected <- intersect(names(opportunity_type_colors), categories)
-      if (length(selected) == 0L) "#98a5b3" else opportunity_type_colors[[selected[[1L]]]]
-    }, character(1))
-    points$opportunity_radius <- vapply(point_categories, function(categories) {
-      if (length(intersect(names(opportunity_type_colors), categories)) == 0L) 6 else 9
-    }, numeric(1))
     map <- leaflet::leaflet() |>
       leaflet::addTiles(
         urlTemplate = "https://tiles.stadiamaps.com/tiles/alidade_smooth/{z}/{x}/{y}{r}.png",
@@ -951,22 +937,13 @@ app_server <- function(input, output, session) {
         fillColor = "#c1cedb", fillOpacity = 0.32, popup = ~name
       ) |>
       leaflet::addCircleMarkers(
-        data = points, layerId = ~id, radius = ~opportunity_radius,
-        color = "#263b50", fillColor = ~opportunity_color,
+        data = points, layerId = ~id, radius = 7,
+        color = "#263b50", fillColor = "#397fca",
         fillOpacity = 0.95, weight = 1.4, label = ~nome
       ) |>
       leaflet::fitBounds(bbox[["xmin"]], bbox[["ymin"]], bbox[["xmax"]], bbox[["ymax"]])
 
-    map |>
-      leaflet::addLegend(
-        position = "bottomleft",
-        colors = c("#98a5b3", unname(opportunity_type_colors[names(opportunity_type_labels)])),
-        labels = c(
-          "Sem oportunidade marcada", unname(opportunity_type_labels)
-        ),
-        title = "Edificações",
-        opacity = 1
-      )
+    map
   })
 
   run_accessibility_calculation <- function() {

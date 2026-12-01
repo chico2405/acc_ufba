@@ -207,7 +207,7 @@ build_v0_ui <- function(config = v0_config, buildings = NULL) {
           shiny::h3("Cobertura das oportunidades"),
           shiny::div(
             class = "opportunity-help",
-            "Clique no ponto de uma edificação para abrir a janela de categorias. Marque todos os tipos de oportunidade presentes; uma edificação pode ter mais de um. As alterações valem só nesta sessão. A cobertura usa o modo selecionado e a partida de terça-feira às 10:40."
+            "Clique no ponto de uma edificação para abrir a janela de categorias. Marque todos os tipos de oportunidade presentes; uma edificação pode ter mais de um. Os pontos usam uma cor única, pois as categorias podem se sobrepor. As alterações valem só nesta sessão. A cobertura usa o modo selecionado e a partida de terça-feira às 10:40."
           ),
           shiny::textOutput("opportunities_status"),
           shinydashboard::box(
