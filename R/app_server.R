@@ -3,6 +3,15 @@ app_server <- function(input, output, session) {
   transit_layers <- load_gtfs_layers()
   network_cache <- new_r5_network_cache()
   detail_time_cache <- new.env(parent = emptyenv())
+  opportunity_cutoffs <- c(5L, 10L, 15L, 25L, 30L, 45L)
+  opportunity_type_labels <- c(
+    centro_convivencia = "Centros de convivência",
+    ru = "Refeitórios",
+    biblioteca = "Bibliotecas"
+  )
+  opportunity_type_colors <- c(
+    centro_convivencia = "#009E73", ru = "#D55E00", biblioteca = "#7254B3"
+  )
   current_points <- shiny::reactive({
     apply_building_categories(buildings$points, state$categories)
   })
@@ -11,6 +20,14 @@ app_server <- function(input, output, session) {
     results = NULL,
     results_stale = FALSE,
     calculation_running = FALSE,
+    custom_opportunities = data.frame(
+      id = character(), nome = character(), tipo = character(),
+      lon = numeric(), lat = numeric(), stringsAsFactors = FALSE
+    ),
+    opportunity_coverage = NULL,
+    opportunity_coverage_stale = TRUE,
+    opportunity_calculation_running = FALSE,
+    opportunity_status = "Abra esta aba para calcular a cobertura das oportunidades existentes.",
     route = NULL,
     calculation_locations = NULL,
     calculation_departure = NULL,
@@ -24,6 +41,90 @@ app_server <- function(input, output, session) {
     ),
     metric_columns = character()
   )
+
+  existing_opportunity_sites <- function() {
+    points <- current_points()
+    dplyr::bind_rows(lapply(c("ru", "biblioteca"), function(type) {
+      field <- if (identical(type, "biblioteca")) "bibliotecas" else "ru"
+      selected <- points[points[[field]] == 1L, , drop = FALSE]
+      if (nrow(selected) == 0L) return(NULL)
+      data.frame(
+        id = paste0("existing_", type, "_", selected$id),
+        nome = selected$nome,
+        tipo = type,
+        lon = selected$lon,
+        lat = selected$lat,
+        stringsAsFactors = FALSE
+      )
+    }))
+  }
+
+  all_opportunity_sites <- function() {
+    dplyr::bind_rows(existing_opportunity_sites(), state$custom_opportunities)
+  }
+
+  empty_opportunity_coverage <- function() {
+    result <- data.frame(Oportunidade = unname(opportunity_type_labels), check.names = FALSE)
+    for (cutoff in opportunity_cutoffs) result[[paste0(cutoff, " min")]] <- 0L
+    result
+  }
+
+  calculate_opportunity_coverage <- function() {
+    if (isTRUE(state$opportunity_calculation_running)) return(invisible(NULL))
+    state$opportunity_calculation_running <- TRUE
+    state$opportunity_status <- "Calculando cobertura pela rede R5…"
+    on.exit(state$opportunity_calculation_running <- FALSE, add = TRUE)
+
+    tryCatch({
+      sites <- all_opportunity_sites()
+      coverage <- empty_opportunity_coverage()
+      if (nrow(sites) > 0L) {
+        network <- network_cache$get()
+        origins <- as.data.frame(current_points()) |>
+          dplyr::select(id, lon, lat)
+        times <- r5r::travel_time_matrix(
+          r5r_network = network,
+          origins = origins,
+          destinations = dplyr::select(sites, id, lon, lat),
+          mode = mode_to_r5r(input$analysis_mode),
+          departure_datetime = next_tuesday_1040(),
+          time_window = 1L,
+          percentiles = 50L,
+          max_trip_duration = max(opportunity_cutoffs),
+          verbose = FALSE
+        ) |>
+          as.data.frame()
+        if (!"travel_time_p50" %in% names(times)) {
+          stop("O R5 não retornou tempos de viagem para a cobertura.", call. = FALSE)
+        }
+
+        for (type in names(opportunity_type_labels)) {
+          destination_ids <- sites$id[sites$tipo == type]
+          category_times <- times |>
+            dplyr::filter(to_id %in% destination_ids, !is.na(travel_time_p50)) |>
+            dplyr::group_by(from_id) |>
+            dplyr::summarise(best_time = min(travel_time_p50), .groups = "drop")
+          for (cutoff in opportunity_cutoffs) {
+            coverage[coverage$Oportunidade == unname(opportunity_type_labels[[type]]),
+                     paste0(cutoff, " min")] <- sum(category_times$best_time <= cutoff)
+          }
+        }
+      }
+      state$opportunity_coverage <- coverage
+      state$opportunity_coverage_stale <- FALSE
+      state$opportunity_status <- paste0(
+        "Cobertura atualizada · modo ",
+        unname(mode_definitions()[[normalize_mode(input$analysis_mode)]]),
+        " · ", nrow(state$custom_opportunities), " local(is) adicionado(s) nesta sessão."
+      )
+    }, error = function(error) {
+      state$opportunity_coverage_stale <- TRUE
+      state$opportunity_status <- paste(
+        "Falha ao calcular cobertura:", clean_error_message(error)
+      )
+      shiny::showNotification(state$opportunity_status, type = "error", duration = NULL)
+    })
+  }
 
   session$onSessionEnded(function() network_cache$stop())
 
@@ -41,6 +142,13 @@ app_server <- function(input, output, session) {
   output$building_count <- shiny::renderText(
     paste("Edificações no mapa:", nrow(buildings$points))
   )
+  output$opportunities_status <- shiny::renderText(state$opportunity_status)
+  output$opportunity_coverage <- shiny::renderTable({
+    if (is.null(state$opportunity_coverage) || isTRUE(state$opportunity_coverage_stale)) {
+      return(NULL)
+    }
+    state$opportunity_coverage
+  }, striped = TRUE, hover = TRUE, spacing = "s", rownames = FALSE)
 
   selected_metric_columns <- shiny::reactive({
     shiny::req(input$analysis_mode, input$analysis_opportunities, input$analysis_cutoffs)
@@ -160,17 +268,67 @@ app_server <- function(input, output, session) {
     categories[[id]] <- selected_categories
     state$categories <- categories
     if (!is.null(state$results)) state$results_stale <- TRUE
+    state$opportunity_coverage_stale <- TRUE
     building_name <- buildings$points$nome[match(id, buildings$points$id)]
     state$status <- paste0(
       "Categoria atualizada para ", building_name,
       ". As alterações valem somente nesta sessão."
     )
+    if (identical(input$results_tabs, "Oportunidades")) {
+      calculate_opportunity_coverage()
+    }
   })
 
   shiny::observeEvent(input$analysis_mode, {
     if (!is.null(state$results) && !identical(input$analysis_mode, state$calculation_mode)) {
       state$results_stale <- TRUE
     }
+    state$opportunity_coverage_stale <- TRUE
+    if (identical(input$results_tabs, "Oportunidades")) {
+      calculate_opportunity_coverage()
+    }
+  }, ignoreInit = TRUE)
+
+  shiny::observeEvent(input$results_tabs, {
+    if (identical(input$results_tabs, "Oportunidades") &&
+        isTRUE(state$opportunity_coverage_stale)) {
+      calculate_opportunity_coverage()
+    }
+  }, ignoreInit = TRUE)
+
+  shiny::observeEvent(input$opportunities_map_click, {
+    click <- input$opportunities_map_click
+    type <- as.character(input$opportunity_type)
+    shiny::req(is.list(click), is.finite(click$lng), is.finite(click$lat))
+    shiny::req(type %in% names(opportunity_type_labels))
+    type_count <- sum(state$custom_opportunities$tipo == type) + 1L
+    singular <- c(
+      centro_convivencia = "Centro de convivência",
+      ru = "Refeitório",
+      biblioteca = "Biblioteca"
+    )
+    state$custom_opportunities <- dplyr::bind_rows(
+      state$custom_opportunities,
+      data.frame(
+        id = paste0("adicionado_", nrow(state$custom_opportunities) + 1L),
+        nome = paste(singular[[type]], type_count),
+        tipo = type,
+        lon = as.numeric(click$lng),
+        lat = as.numeric(click$lat),
+        stringsAsFactors = FALSE
+      )
+    )
+    state$opportunity_coverage_stale <- TRUE
+    calculate_opportunity_coverage()
+  })
+
+  shiny::observeEvent(input$clear_custom_opportunities, {
+    state$custom_opportunities <- data.frame(
+      id = character(), nome = character(), tipo = character(),
+      lon = numeric(), lat = numeric(), stringsAsFactors = FALSE
+    )
+    state$opportunity_coverage_stale <- TRUE
+    calculate_opportunity_coverage()
   }, ignoreInit = TRUE)
 
   shiny::observeEvent(input$metric_detail_request, {
@@ -327,8 +485,15 @@ app_server <- function(input, output, session) {
       length(metric_column) == 1L && metric_column %in% names(points_for_map)
     if (has_metric) {
       metric_values <- points_for_map[[metric_column]]
+      palette_name <- if (input$map_palette %in% c("viridis", "magma", "inferno")) {
+        input$map_palette
+      } else {
+        "viridis"
+      }
+      palette_option <- switch(palette_name, viridis = "D", magma = "A", inferno = "B")
       metric_palette <- leaflet::colorNumeric(
-        "YlOrRd", domain = metric_values, na.color = "#aab4c2"
+        viridisLite::viridis(256, option = palette_option),
+        domain = metric_values, na.color = "#aab4c2"
       )
     }
 
@@ -393,19 +558,28 @@ app_server <- function(input, output, session) {
           label = ~paste0("Parada BUZUFBA · ", stop_name)
         )
     }
-    if (nrow(transit_layers$routes) > 0L) {
+    line_colors <- c(
+      B1 = "#0072B2", B2 = "#E69F00", B3 = "#009E73",
+      B4 = "#CC79A7", B5 = "#D55E00"
+    )
+    line_codes <- intersect(names(line_colors), unique(transit_layers$routes$line_code))
+    for (line_code in line_codes) {
+      line_data <- transit_layers$routes[
+        transit_layers$routes$line_code == line_code, , drop = FALSE
+      ]
+      line_group <- paste("Linha", line_code)
       map <- map |>
         leaflet::addPolylines(
-          data = transit_layers$routes,
-          group = "Linhas BUZUFBA", color = "#e36431", weight = 3,
-          opacity = 0.85, label = ~route_name
+          data = line_data, group = line_group,
+          color = line_colors[[line_code]], weight = 4,
+          opacity = 0.9, label = ~paste(line_code, "·", route_name)
         )
     }
 
     overlay_groups <- c(
       "Edificações (áreas)", "Edificações (pontos)",
       if (nrow(transit_layers$stops) > 0L) "Paradas BUZUFBA",
-      if (nrow(transit_layers$routes) > 0L) "Linhas BUZUFBA",
+      if (length(line_codes) > 0L) paste("Linha", line_codes),
       if (!is.null(state$route$geometry)) "Rota calculada"
     )
     map <- map |>
@@ -413,15 +587,65 @@ app_server <- function(input, output, session) {
         overlayGroups = overlay_groups,
         options = leaflet::layersControlOptions(collapsed = FALSE)
       )
+    if (nrow(transit_layers$stops) > 0L) {
+      map <- map |> leaflet::hideGroup("Paradas BUZUFBA")
+    }
+    for (line_code in line_codes) {
+      map <- map |> leaflet::hideGroup(paste("Linha", line_code))
+    }
     if (has_metric) {
       map <- map |>
         leaflet::addLegend(
-          position = "bottomright", pal = metric_palette, values = metric_values,
+          position = "bottomleft", pal = metric_palette, values = metric_values,
           title = unname(metric_labels()[[metric_column]]),
           labFormat = leaflet::labelFormat(digits = 0)
         )
     }
     map
+  })
+
+  output$opportunities_map <- leaflet::renderLeaflet({
+    points <- current_points()
+    bbox <- sf::st_bbox(points)
+    sites <- all_opportunity_sites()
+    map <- leaflet::leaflet() |>
+      leaflet::addTiles(
+        urlTemplate = "https://tiles.stadiamaps.com/tiles/alidade_smooth/{z}/{x}/{y}{r}.png",
+        attribution = "&copy; <a href='https://stadiamaps.com/attribution/' target='_blank'>Stadia Maps</a> &copy; <a href='https://openmaptiles.org/' target='_blank'>OpenMapTiles</a> &copy; <a href='https://www.openstreetmap.org/copyright' target='_blank'>OpenStreetMap</a> contributors",
+        options = leaflet::tileOptions(maxZoom = 20)
+      ) |>
+      leaflet::addPolygons(
+        data = buildings$polygons,
+        color = "#8b98a8", weight = 1, fillColor = "#d7e0e9",
+        fillOpacity = 0.2, popup = ~name
+      ) |>
+      leaflet::addCircleMarkers(
+        data = points, radius = 3, color = "#526578",
+        fillColor = "#aebccc", fillOpacity = 0.6, weight = 1,
+        label = ~nome
+      ) |>
+      leaflet::fitBounds(bbox[["xmin"]], bbox[["ymin"]], bbox[["xmax"]], bbox[["ymax"]])
+
+    for (type in names(opportunity_type_labels)) {
+      type_sites <- sites[sites$tipo == type, , drop = FALSE]
+      if (nrow(type_sites) > 0L) {
+        map <- map |>
+          leaflet::addCircleMarkers(
+            data = type_sites, group = unname(opportunity_type_labels[[type]]),
+            radius = 9, color = "#ffffff", weight = 2,
+            fillColor = opportunity_type_colors[[type]], fillOpacity = 0.95,
+            label = ~nome, popup = ~paste0("<strong>", nome, "</strong>")
+          )
+      }
+    }
+    map |>
+      leaflet::addLegend(
+        position = "bottomleft",
+        colors = unname(opportunity_type_colors[names(opportunity_type_labels)]),
+        labels = unname(opportunity_type_labels),
+        title = "Tipo de oportunidade",
+        opacity = 1
+      )
   })
 
   run_accessibility_calculation <- function() {

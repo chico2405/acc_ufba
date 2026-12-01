@@ -20,7 +20,7 @@ empty_gtfs_layers <- function() {
       stop_name = character(), geometry = sf::st_sfc(crs = 4326)
     ),
     routes = sf::st_sf(
-      shape_id = character(), route_name = character(),
+      shape_id = character(), line_code = character(), route_name = character(),
       geometry = sf::st_sfc(crs = 4326)
     )
   )
@@ -78,37 +78,40 @@ load_gtfs_layers <- function(gtfs_files = gtfs_feed_files()) {
 
     trips <- read_gtfs_table(zip_path, "trips")
     route_table <- read_gtfs_table(zip_path, "routes")
-    route_names <- stats::setNames(character(), character())
-    if (!is.null(trips) && !is.null(route_table) &&
-        all(c("shape_id", "route_id") %in% names(trips)) &&
-        all(c("route_id", "route_short_name", "route_long_name") %in% names(route_table))) {
-      trip_routes <- dplyr::inner_join(
-        dplyr::select(trips, shape_id, route_id),
-        dplyr::select(route_table, route_id, route_short_name, route_long_name),
-        by = "route_id"
-      ) |>
-        dplyr::filter(!is.na(shape_id)) |>
-        dplyr::mutate(route_label = dplyr::case_when(
-          !is.na(route_short_name) & nzchar(route_short_name) &
-            !is.na(route_long_name) & nzchar(route_long_name) ~
-            paste0(route_short_name, " · ", route_long_name),
-          !is.na(route_short_name) & nzchar(route_short_name) ~ route_short_name,
-          !is.na(route_long_name) & nzchar(route_long_name) ~ route_long_name,
-          TRUE ~ route_id
-        )) |>
-        dplyr::distinct(shape_id, route_label)
-      route_names <- vapply(names(grouped), function(shape_id) {
-        labels <- unique(trip_routes$route_label[trip_routes$shape_id == shape_id])
-        if (length(labels) == 0L) shape_id else paste(labels, collapse = " / ")
-      }, character(1))
-    } else {
-      route_names <- stats::setNames(names(grouped), names(grouped))
+    if (is.null(trips) || is.null(route_table) ||
+        !all(c("shape_id", "route_id") %in% names(trips)) ||
+        !all(c("route_id", "route_short_name") %in% names(route_table))) {
+      return(NULL)
+    }
+    if (!"route_long_name" %in% names(route_table)) {
+      route_table$route_long_name <- route_table$route_short_name
     }
 
+    trip_routes <- dplyr::inner_join(
+      dplyr::select(trips, shape_id, route_id),
+      dplyr::select(route_table, route_id, route_short_name, route_long_name),
+      by = "route_id"
+    ) |>
+      dplyr::filter(
+        !is.na(shape_id), route_short_name %in% paste0("B", 1:5),
+        shape_id %in% names(grouped)
+      ) |>
+      dplyr::transmute(
+        shape_id = as.character(shape_id),
+        line_code = as.character(route_short_name),
+        route_name = dplyr::if_else(
+          !is.na(route_long_name) & nzchar(route_long_name),
+          as.character(route_long_name), as.character(route_short_name)
+        )
+      ) |>
+      dplyr::distinct() |>
+      dplyr::arrange(line_code, shape_id)
+    if (nrow(trip_routes) == 0L) return(NULL)
+
     sf::st_sf(
-      shape_id = names(grouped),
-      route_name = unname(route_names[names(grouped)]),
-      geometry = sf::st_sfc(lapply(grouped, function(shape) {
+      trip_routes,
+      geometry = sf::st_sfc(lapply(trip_routes$shape_id, function(shape_id) {
+        shape <- grouped[[shape_id]]
         sf::st_linestring(as.matrix(shape[, c("shape_pt_lon", "shape_pt_lat")]))
       }), crs = 4326)
     )

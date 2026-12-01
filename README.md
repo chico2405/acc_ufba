@@ -17,7 +17,7 @@ A interface permite também escolher uma origem, um destino e traçar um itiner�
 Instale as dependências em R:
 
 ```r
-install.packages(c("shiny", "shinydashboard", "sf", "dplyr", "tidyr", "ggplot2", "leaflet", "r5r"))
+install.packages(c("shiny", "shinydashboard", "sf", "dplyr", "tidyr", "ggplot2", "leaflet", "viridisLite", "r5r"))
 ```
 
 Abra `v0.Rproj` no RStudio e execute:
@@ -34,7 +34,7 @@ O app localiza o JDK 21 instalado pelo `rJavaEnv` no Windows e configura a memó
 
 O arquivo OSM fornecido está em `data/network/planet_-38.536_-13.012_8de0f768.osm.pbf`. Ele permite calcular rotas de caminhada e de carro. O mapa usa o fundo claro Stadia Alidade Smooth; em execução local (`localhost`), o provedor permite acesso sem chave de API e exige a atribuição apresentada no mapa.
 
-O GTFS em `data/network/buzufba_gtfs.zip` fornece horários, viagens, linhas e pontos de parada do ônibus. O app lê as paradas (`stops.txt`) e formas das linhas (`shapes.txt`) para desenhá-las no mapa, e associa as formas aos nomes das linhas usando `trips.txt` e `routes.txt`. As paradas aparecem como ícones azuis de ônibus, distintos dos círculos das edificações que recebem as cores do indicador selecionado. O `r5r` combina o GTFS com a rede de ruas do OSM para estimar esperas, baldeações e tempos de transporte coletivo, incluindo caminhada até e desde as paradas. Para caminhada e carro, o GTFS não é usado: o `r5r` calcula esses trajetos sobre o OSM. Os arquivos GTFS são descobertos na pasta da rede quando o app inicia; a opção de ônibus aparece quando há um arquivo `.zip` disponível.
+O GTFS em `data/network/buzufba_gtfs.zip` fornece horários, viagens, linhas e pontos de parada do ônibus. O app lê as paradas (`stops.txt`) e formas das linhas (`shapes.txt`) para desenhá-las no mapa, e associa as formas aos nomes das linhas usando `trips.txt` e `routes.txt`. No mapa principal, paradas e linhas começam desligadas; cada linha B1 a B5 tem seu próprio controle e cor. A escala da variável do mapa pode ser alternada entre Viridis, Magma e Inferno. O `r5r` combina o GTFS com a rede de ruas do OSM para estimar esperas, baldeações e tempos de transporte coletivo, incluindo caminhada até e desde as paradas. Para caminhada e carro, o GTFS não é usado: o `r5r` calcula esses trajetos sobre o OSM. Os arquivos GTFS são descobertos na pasta da rede quando o app inicia; a opção de ônibus aparece quando há um arquivo `.zip` disponível.
 
 ### Trocar o GTFS no futuro
 
@@ -45,5 +45,7 @@ A tela de upload ainda não está implementada. Para aceitar outro feed depois, 
 O painel lateral permite escolher oportunidades (edificações, refeitórios e bibliotecas), limiares (15, 30, 45 e 60 minutos) e modo de viagem. O cálculo guarda todas as categorias e os quatro limiares para o modo selecionado, então os filtros de oportunidades e tempo atualizam a tabela e os gráficos sem remontar a rede R5. A variável do mapa pode ser escolhida entre as métricas desse modo. As categorias iniciais de RU e bibliotecas são definidas em `DEFAULT_BUILDING_CATEGORIES`; elas são cumulativas com edifícios de aula (por exemplo, PAC e São Lázaro podem ser aula e RU). Para alterar as categorias durante a análise, clique num ponto do mapa e marque/desmarque as opções no popup. As alterações valem somente na sessão. Os gráficos resumem a distribuição por edificação e usam facetas em grade: limiares de tempo nas linhas e oportunidades nas colunas. A terça-feira de referência é a próxima terça, às 10:40 no horário de Salvador.
 
 O corpo principal tem uma aba com o mapa acima dos gráficos e outra com a tabela. Clique em qualquer contagem da tabela para ver os destinos daquela categoria alcançados a partir da edificação da linha e o tempo total estimado até cada destino. O primeiro clique calcula os tempos entre essa origem e os pontos de destino; eles ficam em memória na sessão para abrir rapidamente outros limites e categorias da mesma origem e modo.
+
+A aba **Oportunidades** mostra refeitórios e bibliotecas já classificados e permite escolher centros de convivência, refeitórios ou bibliotecas adicionais clicando no mapa. Após cada clique, o app calcula pela rede R5 quantas edificações alcançam ao menos um local de cada tipo em 5, 10, 15, 25, 30 e 45 minutos. O cálculo usa o modo selecionado no painel lateral e a partida de terça-feira às 10:40. Os locais adicionados valem somente durante a sessão; o botão da aba remove os locais adicionados sem alterar os pontos existentes.
 
 Os arquivos de rotas existentes no app anterior registram deslocamentos `WALK`; por isso, não são usados como trajetos do BUZUFBA.

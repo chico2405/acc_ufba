@@ -9,6 +9,11 @@ build_v0_ui <- function(config = v0_config, buildings = NULL) {
     as.character(config$cutoffs), paste(config$cutoffs, "minutos")
   )
   opportunity_choices <- choices_from_labels(opportunity_definitions())
+  opportunity_location_choices <- c(
+    "Centro de convivência" = "centro_convivencia",
+    "Refeitório universitário" = "ru",
+    "Biblioteca" = "biblioteca"
+  )
   initial_mode <- if ("transit" %in% modes) "transit" else modes[[1L]]
 
   shinydashboard::dashboardPage(
@@ -48,6 +53,11 @@ build_v0_ui <- function(config = v0_config, buildings = NULL) {
           "map_metric", "Variável do Mapa", choices = metric_choices,
           selected = unname(metric_choices[[1L]])
         ),
+        shiny::selectInput(
+          "map_palette", "Escala de cor",
+          choices = c("Viridis" = "viridis", "Magma" = "magma", "Inferno" = "inferno"),
+          selected = "viridis"
+        ),
         shiny::hr(),
         shiny::h4(class = "sidebar-title", "Traçar uma rota"),
         shiny::selectizeInput(
@@ -86,6 +96,7 @@ build_v0_ui <- function(config = v0_config, buildings = NULL) {
           .table { background: #fff; font-size: 12px; }
           .metrics-stale { color: #9b4b00; font-weight: 600; }
           .metrics-empty { padding: 18px; border: 1px solid #d7e2ee; border-radius: 6px; background: #fff; color: #35485f; }
+          .opportunity-help { padding: 12px 14px; border-radius: 6px; background: #eaf1f9; color: #213a59; margin-bottom: 12px; }
           .metric-detail-trigger { border: 0; padding: 2px 5px; background: transparent; color: #1f5da8; cursor: pointer; font: inherit; }
           .metric-detail-trigger:hover, .metric-detail-trigger:focus { text-decoration: underline; color: #123054; }
           .metric-detail-trigger:disabled { color: #68778a; cursor: default; text-decoration: none; }
@@ -182,6 +193,31 @@ build_v0_ui <- function(config = v0_config, buildings = NULL) {
           shiny::div(class = "metrics-stale", shiny::textOutput("metrics_status")),
           shiny::p("Clique em uma contagem para ver os destinos alcançados e o tempo de viagem até cada um."),
           shiny::div(class = "table-wrap", shiny::uiOutput("metrics"))
+        ),
+        shiny::tabPanel(
+          "Oportunidades",
+          shiny::h3("Cobertura das oportunidades"),
+          shiny::div(
+            class = "opportunity-help",
+            "Escolha o tipo de oportunidade e clique no mapa para adicionar um local. A cobertura considera locais existentes e adicionados nesta sessão, usando o modo de viagem selecionado e a partida de terça-feira às 10:40."
+          ),
+          shiny::selectInput(
+            "opportunity_type", "Tipo do novo local",
+            choices = opportunity_location_choices,
+            selected = unname(opportunity_location_choices[[1L]])
+          ),
+          shiny::actionButton("clear_custom_opportunities", "Remover locais adicionados"),
+          shiny::textOutput("opportunities_status"),
+          shinydashboard::box(
+            title = "Clique no mapa para adicionar oportunidades",
+            width = 12, status = "primary", solidHeader = TRUE,
+            leaflet::leafletOutput("opportunities_map", height = "58vh")
+          ),
+          shinydashboard::box(
+            title = "Edificações alcançáveis",
+            width = 12, status = "primary", solidHeader = TRUE,
+            shiny::tableOutput("opportunity_coverage")
+          )
         )
       )
     )
