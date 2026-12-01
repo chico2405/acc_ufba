@@ -30,7 +30,7 @@ app_server <- function(input, output, session) {
     detail_context = NULL,
     stop_travel_times = NULL,
     stop_travel_time_matrix = NULL,
-    stop_isochrones = NULL,
+    stop_travel_time_hexes = NULL,
     stop_travel_times_origin = NULL,
     stop_travel_times_departure = NULL,
     stop_travel_times_status = "Selecione uma parada de origem e calcule os tempos.",
@@ -141,39 +141,29 @@ app_server <- function(input, output, session) {
     stops <- transit_layers$stops
     if (nrow(stops) == 0L) return(leaflet::leaflet())
     times <- state$stop_travel_time_matrix
-    isochrones <- state$stop_isochrones
-    colors_by_cutoff <- c(
-      `5` = "#5ab45a", `10` = "#9fcd55", `15` = "#f1df65",
-      `25` = "#ffc44f", `30` = "#ff9145", `45` = "#f05235",
-      `60` = "#c9272c"
-    )
-    if (!is.null(isochrones) && nrow(isochrones)) {
-      isochrones <- sf::st_transform(isochrones, 4326)
-      cutoff_values <- sort(unique(as.integer(isochrones$isochrone)))
-      bounds <- sf::st_bbox(isochrones)
+    hexes <- state$stop_travel_time_hexes
+    if (!is.null(hexes) && nrow(hexes)) {
+      finite_times <- hexes$travel_time_p50[is.finite(hexes$travel_time_p50)]
+      maximum_time <- max(c(60, finite_times), na.rm = TRUE)
+      time_palette <- leaflet::colorNumeric(
+        palette = c("#54ad62", "#b6d451", "#f3dc66", "#ffb64b", "#f46c3e", "#c92d32"),
+        domain = c(0, maximum_time), na.color = "#aab4c2"
+      )
+      hexes$fill_color <- time_palette(hexes$travel_time_p50)
+      bounds <- sf::st_bbox(hexes)
     } else {
-      cutoff_values <- integer()
+      finite_times <- numeric()
+      time_palette <- NULL
       bounds <- sf::st_bbox(stops)
     }
     if (!is.null(times) && nrow(times)) {
       stops <- dplyr::left_join(
         stops,
-        dplyr::select(times, to_id, travel_time_p50),
-        by = c("stop_id" = "to_id")
+        dplyr::select(times, stop_id, travel_time_p50),
+        by = "stop_id"
       )
     } else {
       stops$travel_time_p50 <- NA_real_
-    }
-    reachable <- stops$travel_time_p50[is.finite(stops$travel_time_p50)]
-    if (length(reachable)) {
-      time_palette <- leaflet::colorNumeric(
-        viridisLite::viridis(256, option = "D"), domain = range(reachable),
-        na.color = "#aab4c2"
-      )
-      fills <- time_palette(stops$travel_time_p50)
-    } else {
-      time_palette <- NULL
-      fills <- rep("#aab4c2", nrow(stops))
     }
     map <- leaflet::leaflet() |>
       leaflet::addTiles(
@@ -181,39 +171,23 @@ app_server <- function(input, output, session) {
         attribution = "&copy; <a href='https://stadiamaps.com/attribution/'>Stadia Maps</a> &copy; OpenStreetMap contributors"
       )
 
-    if (length(cutoff_values)) {
-      for (cutoff in sort(cutoff_values, decreasing = TRUE)) {
-        band <- isochrones[as.integer(isochrones$isochrone) == cutoff, , drop = FALSE]
-        color <- if (as.character(cutoff) %in% names(colors_by_cutoff)) {
-          colors_by_cutoff[[as.character(cutoff)]]
-        } else {
-          "#d94732"
-        }
-        map <- map |> leaflet::addPolygons(
-          data = band, group = paste(cutoff, "min"),
-          color = "#ffffff", weight = 0.7, opacity = 0.85,
-          fillColor = color, fillOpacity = 0.62,
-          label = paste("Até", cutoff, "minutos")
+    if (!is.null(hexes) && nrow(hexes)) {
+      map <- map |> leaflet::addPolygons(
+        data = hexes, group = "Tempo de viagem por hexágono",
+        color = "#ffffff", weight = 0.7, opacity = 0.85,
+        fillColor = ~fill_color, fillOpacity = 0.78,
+        label = ~ifelse(
+          is.finite(travel_time_p50),
+          paste0("Tempo de viagem: ", round(travel_time_p50, 1), " min"),
+          "Sem rota dentro de 60 min"
         )
-      }
-      selected_cutoff <- suppressWarnings(as.integer(input$travel_time_cutoff))
-      if (length(selected_cutoff) == 1L && !is.na(selected_cutoff) && selected_cutoff %in% cutoff_values) {
-        selected_area <- isochrones[
-          as.integer(isochrones$isochrone) == selected_cutoff, , drop = FALSE
-        ]
-        map <- map |> leaflet::addPolygons(
-          data = selected_area, group = "Limite selecionado",
-          color = "#7046a8", weight = 3, opacity = 1,
-          fill = FALSE, fillOpacity = 0,
-          label = paste("Limite selecionado:", selected_cutoff, "minutos")
-        )
-      }
+      )
     }
 
     map <- map |>
       leaflet::addCircleMarkers(
         data = stops, radius = 7, color = "#263b50", weight = 1.2,
-        fillColor = fills, fillOpacity = 0.9,
+        fillColor = "#397fca", fillOpacity = 0.95,
         label = ~ifelse(
           is.finite(travel_time_p50),
           paste0(stop_name, " · ", round(travel_time_p50, 1), " min"),
@@ -221,13 +195,11 @@ app_server <- function(input, output, session) {
         )
       ) |>
       leaflet::fitBounds(bounds[["xmin"]], bounds[["ymin"]], bounds[["xmax"]], bounds[["ymax"]])
-    if (length(cutoff_values)) {
-      present_cutoffs <- cutoff_values[as.character(cutoff_values) %in% names(colors_by_cutoff)]
+    if (!is.null(time_palette) && length(finite_times)) {
       map <- map |> leaflet::addLegend(
-        position = "bottomleft",
-        colors = unname(colors_by_cutoff[as.character(present_cutoffs)]),
-        labels = paste(present_cutoffs, "min"), title = "Tempo de viagem",
-        opacity = 0.75
+        position = "bottomleft", pal = time_palette,
+        values = finite_times, title = "Tempo de viagem (min)",
+        labFormat = leaflet::labelFormat(digits = 0), opacity = 0.85
       )
     }
     map
@@ -240,36 +212,18 @@ app_server <- function(input, output, session) {
         dplyr::filter(stop_id == input$travel_time_origin) |>
         sf::st_drop_geometry() |>
         dplyr::transmute(id = stop_id, lon = stop_lon, lat = stop_lat)
-      destinations <- transit_layers$stops |>
+      stop_destinations <- transit_layers$stops |>
         sf::st_drop_geometry() |>
-        dplyr::transmute(id = stop_id, lon = stop_lon, lat = stop_lat)
-      if (nrow(origin) != 1L || nrow(destinations) == 0L) {
+        dplyr::transmute(id = paste0("stop__", stop_id), lon = stop_lon, lat = stop_lat)
+      if (nrow(origin) != 1L || nrow(stop_destinations) == 0L) {
         stop("Não foi possível localizar a parada de origem ou os destinos.", call. = FALSE)
       }
       departure <- experimental_tuesday(input$travel_time_departure)
       state$stop_travel_times_status <- "Calculando tempos no R5…"
-      state$stop_isochrones <- NULL
       state$stop_travel_time_matrix <- NULL
+      state$stop_travel_time_hexes <- NULL
       state$stop_travel_times <- NULL
       network <- network_cache$get()
-      times <- r5r::travel_time_matrix(
-        r5r_network = network,
-        origins = origin,
-        destinations = destinations,
-        mode = c("WALK", "TRANSIT"),
-        departure_datetime = departure,
-        time_window = 1L,
-        percentiles = 50L,
-        max_trip_duration = 60L,
-        verbose = FALSE
-      ) |>
-        as.data.frame() |>
-        dplyr::filter(from_id == input$travel_time_origin) |>
-        dplyr::inner_join(
-          dplyr::select(sf::st_drop_geometry(transit_layers$stops), stop_id, stop_name),
-          by = c("to_id" = "stop_id")
-        ) |>
-        dplyr::arrange(travel_time_p50, stop_name)
       isochrones <- r5r::isochrone(
         r5r_network = network,
         origins = origin,
@@ -284,22 +238,50 @@ app_server <- function(input, output, session) {
         verbose = FALSE
       )
       if (!inherits(isochrones, "sf") || nrow(isochrones) == 0L) {
-        stop("O R5 não retornou polígonos de tempo para esta parada e horário.", call. = FALSE)
+        stop("O R5 não retornou uma área de referência para gerar os hexágonos.", call. = FALSE)
       }
-      state$stop_isochrones <- isochrones
-      state$stop_travel_time_matrix <- times
-      state$stop_travel_times <- times |>
+      hex_grid <- make_travel_time_hexes(isochrones, cellsize_m = 350, padding_m = 700)
+      destinations <- dplyr::bind_rows(stop_destinations, hex_grid$destinations)
+      times <- r5r::travel_time_matrix(
+        r5r_network = network,
+        origins = origin,
+        destinations = destinations,
+        mode = c("WALK", "TRANSIT"),
+        departure_datetime = departure,
+        time_window = 1L,
+        percentiles = 50L,
+        max_walk_time = 30L,
+        max_trip_duration = 60L,
+        verbose = FALSE
+      ) |>
+        as.data.frame() |>
+        dplyr::filter(from_id == input$travel_time_origin)
+      stop_times <- times |>
+        dplyr::filter(startsWith(to_id, "stop__")) |>
+        dplyr::mutate(stop_id = sub("^stop__", "", to_id)) |>
+        dplyr::inner_join(
+          dplyr::select(sf::st_drop_geometry(transit_layers$stops), stop_id, stop_name),
+          by = "stop_id"
+        ) |>
+        dplyr::arrange(travel_time_p50, stop_name)
+      hex_times <- times |>
+        dplyr::filter(startsWith(to_id, "hex__")) |>
+        dplyr::transmute(hex_id = sub("^hex__", "", to_id), travel_time_p50)
+      hexes <- dplyr::left_join(hex_grid$hexes, hex_times, by = "hex_id")
+      state$stop_travel_time_hexes <- hexes
+      state$stop_travel_time_matrix <- stop_times
+      state$stop_travel_times <- stop_times |>
         dplyr::filter(is.finite(travel_time_p50)) |>
         dplyr::transmute(Parada = stop_name, `Tempo (min)` = round(travel_time_p50, 1))
       state$stop_travel_times_origin <- input$travel_time_origin
       state$stop_travel_times_departure <- departure
       state$stop_travel_times_status <- paste0(
         "Terça-feira, ", format(departure, "%d/%m/%Y às %H:%M", tz = v0_config$timezone),
-        " · Faixas de 5 a 60 minutos; a tabela lista as paradas alcançadas dentro do limite escolhido."
+        " · Cada hexágono recebe o tempo mediano estimado até seu centro. A tabela lista as paradas dentro do limite escolhido."
       )
     }, error = function(error) {
-      state$stop_isochrones <- NULL
       state$stop_travel_time_matrix <- NULL
+      state$stop_travel_time_hexes <- NULL
       state$stop_travel_times <- NULL
       state$stop_travel_times_status <- paste(
         "Falha no cálculo:", clean_error_message(error)
