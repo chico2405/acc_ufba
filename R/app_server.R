@@ -5,9 +5,9 @@ app_server <- function(input, output, session) {
   detail_time_cache <- new.env(parent = emptyenv())
   opportunity_cutoffs <- c(5L, 10L, 15L, 25L, 30L, 45L)
   opportunity_type_labels <- c(
-    centro_convivencia = "Centros de convivência",
-    ru = "Refeitórios",
-    biblioteca = "Bibliotecas"
+    centro_convivencia = "Centro de convivência",
+    ru = "Refeitório universitário",
+    biblioteca = "Biblioteca"
   )
   opportunity_type_colors <- c(
     centro_convivencia = "#009E73", ru = "#D55E00", biblioteca = "#7254B3"
@@ -20,10 +20,7 @@ app_server <- function(input, output, session) {
     results = NULL,
     results_stale = FALSE,
     calculation_running = FALSE,
-    custom_opportunities = data.frame(
-      id = character(), nome = character(), tipo = character(),
-      lon = numeric(), lat = numeric(), stringsAsFactors = FALSE
-    ),
+    editing_building_id = NULL,
     opportunity_coverage = NULL,
     opportunity_coverage_stale = TRUE,
     opportunity_calculation_running = FALSE,
@@ -44,8 +41,13 @@ app_server <- function(input, output, session) {
 
   existing_opportunity_sites <- function() {
     points <- current_points()
-    dplyr::bind_rows(lapply(c("ru", "biblioteca"), function(type) {
-      field <- if (identical(type, "biblioteca")) "bibliotecas" else "ru"
+    opportunity_fields <- c(
+      centro_convivencia = "centro_convivencia",
+      ru = "ru",
+      biblioteca = "bibliotecas"
+    )
+    dplyr::bind_rows(lapply(names(opportunity_fields), function(type) {
+      field <- opportunity_fields[[type]]
       selected <- points[points[[field]] == 1L, , drop = FALSE]
       if (nrow(selected) == 0L) return(NULL)
       data.frame(
@@ -60,7 +62,7 @@ app_server <- function(input, output, session) {
   }
 
   all_opportunity_sites <- function() {
-    dplyr::bind_rows(existing_opportunity_sites(), state$custom_opportunities)
+    existing_opportunity_sites()
   }
 
   empty_opportunity_coverage <- function() {
@@ -113,9 +115,9 @@ app_server <- function(input, output, session) {
       state$opportunity_coverage <- coverage
       state$opportunity_coverage_stale <- FALSE
       state$opportunity_status <- paste0(
-        "Cobertura atualizada · modo ",
+        "Cobertura por edificações · modo ",
         unname(mode_definitions()[[normalize_mode(input$analysis_mode)]]),
-        " · ", nrow(state$custom_opportunities), " local(is) adicionado(s) nesta sessão."
+        " · terça-feira, 10:40."
       )
     }, error = function(error) {
       state$opportunity_coverage_stale <- TRUE
@@ -124,6 +126,28 @@ app_server <- function(input, output, session) {
       )
       shiny::showNotification(state$opportunity_status, type = "error", duration = NULL)
     })
+  }
+
+  show_opportunity_editor <- function(building_id) {
+    building_id <- as.character(building_id)
+    shiny::req(building_id %in% names(state$categories))
+    state$editing_building_id <- building_id
+    building_name <- buildings$points$nome[match(building_id, buildings$points$id)]
+    selected <- intersect(state$categories[[building_id]], names(opportunity_type_labels))
+    shiny::showModal(shiny::modalDialog(
+      title = paste("Oportunidades em", building_name),
+      shiny::checkboxGroupInput(
+        "edit_opportunity_types", "Tipos que existem nesta edificação",
+        choices = opportunity_type_labels,
+        selected = selected
+      ),
+      easyClose = TRUE,
+      size = "s",
+      footer = shiny::tagList(
+        shiny::actionButton("save_opportunity_building", "Salvar alterações"),
+        shiny::modalButton("Cancelar")
+      )
+    ))
   }
 
   session$onSessionEnded(function() network_cache$stop())
@@ -149,6 +173,32 @@ app_server <- function(input, output, session) {
     }
     state$opportunity_coverage
   }, striped = TRUE, hover = TRUE, spacing = "s", rownames = FALSE)
+  output$opportunity_building_list <- shiny::renderUI({
+    categories <- state$categories
+    lapply(names(opportunity_type_labels), function(type) {
+      ids <- names(categories)[vapply(categories, function(values) type %in% values, logical(1))]
+      section_rows <- if (length(ids) == 0L) {
+        shiny::tags$p("Nenhuma edificação marcada.")
+      } else {
+        lapply(ids, function(id) {
+          name <- buildings$points$nome[match(id, buildings$points$id)]
+          shiny::tags$div(
+            class = "opportunity-building-row",
+            shiny::tags$span(name),
+            shiny::tags$button(
+              type = "button", class = "opportunity-building-edit",
+              `data-building-id` = id, "Editar"
+            )
+          )
+        })
+      }
+      shiny::tags$section(
+        class = "opportunity-list-section",
+        shiny::tags$h4(unname(opportunity_type_labels[[type]])),
+        section_rows
+      )
+    })
+  })
 
   selected_metric_columns <- shiny::reactive({
     shiny::req(input$analysis_mode, input$analysis_opportunities, input$analysis_cutoffs)
@@ -257,7 +307,9 @@ app_server <- function(input, output, session) {
     id <- as.character(change$id)
     category <- as.character(change$category)
     shiny::req(id %in% names(state$categories))
-    shiny::req(category %in% c("edificio_aula", "ru", "biblioteca"))
+    shiny::req(category %in% c(
+      "edificio_aula", "centro_convivencia", "ru", "biblioteca"
+    ))
     categories <- state$categories
     selected_categories <- categories[[id]]
     if (isTRUE(change$checked)) {
@@ -296,40 +348,40 @@ app_server <- function(input, output, session) {
     }
   }, ignoreInit = TRUE)
 
-  shiny::observeEvent(input$opportunities_map_click, {
-    click <- input$opportunities_map_click
-    type <- as.character(input$opportunity_type)
-    shiny::req(is.list(click), is.finite(click$lng), is.finite(click$lat))
-    shiny::req(type %in% names(opportunity_type_labels))
-    type_count <- sum(state$custom_opportunities$tipo == type) + 1L
-    singular <- c(
-      centro_convivencia = "Centro de convivência",
-      ru = "Refeitório",
-      biblioteca = "Biblioteca"
-    )
-    state$custom_opportunities <- dplyr::bind_rows(
-      state$custom_opportunities,
-      data.frame(
-        id = paste0("adicionado_", nrow(state$custom_opportunities) + 1L),
-        nome = paste(singular[[type]], type_count),
-        tipo = type,
-        lon = as.numeric(click$lng),
-        lat = as.numeric(click$lat),
-        stringsAsFactors = FALSE
-      )
-    )
-    state$opportunity_coverage_stale <- TRUE
-    calculate_opportunity_coverage()
+  shiny::observeEvent(input$opportunity_building_edit, {
+    show_opportunity_editor(input$opportunity_building_edit$id)
   })
 
-  shiny::observeEvent(input$clear_custom_opportunities, {
-    state$custom_opportunities <- data.frame(
-      id = character(), nome = character(), tipo = character(),
-      lon = numeric(), lat = numeric(), stringsAsFactors = FALSE
-    )
+  shiny::observeEvent(input$opportunities_map_marker_click, {
+    click <- input$opportunities_map_marker_click
+    shiny::req(is.list(click), click$id %in% names(state$categories))
+    show_opportunity_editor(click$id)
+  })
+
+  shiny::observeEvent(input$save_opportunity_building, {
+    id <- state$editing_building_id
+    shiny::req(!is.null(id), id %in% names(state$categories))
+    selected <- input$edit_opportunity_types
+    if (is.null(selected)) selected <- character()
+    selected <- intersect(as.character(selected), names(opportunity_type_labels))
+    categories <- state$categories
+    preserve <- setdiff(categories[[id]], names(opportunity_type_labels))
+    categories[[id]] <- unique(c(preserve, selected))
+    state$categories <- categories
+    state$editing_building_id <- NULL
+    state$results_stale <- !is.null(state$results)
     state$opportunity_coverage_stale <- TRUE
-    calculate_opportunity_coverage()
-  }, ignoreInit = TRUE)
+    building_name <- buildings$points$nome[match(id, buildings$points$id)]
+    state$status <- paste0(
+      "Oportunidades atualizadas para ", building_name,
+      ". As alterações valem somente nesta sessão."
+    )
+    session$sendCustomMessage("resetBuildingCategoryState", list(id = id))
+    shiny::removeModal()
+    if (identical(input$results_tabs, "Oportunidades")) {
+      calculate_opportunity_coverage()
+    }
+  })
 
   shiny::observeEvent(input$metric_detail_request, {
     request <- input$metric_detail_request
@@ -505,8 +557,8 @@ app_server <- function(input, output, session) {
       ) |>
       leaflet::addPolygons(
         data = buildings$polygons,
-        group = "Edificações (áreas)", color = "#7d8fa6", weight = 1,
-        fillColor = "#c9d5e3", fillOpacity = 0.18, popup = ~name
+        group = "Edificações (áreas)", color = "#4e6278", weight = 1.8,
+        opacity = 0.95, fillColor = "#c1cedb", fillOpacity = 0.28, popup = ~name
       ) |>
       leaflet::fitBounds(
         bbox_values[[1]], bbox_values[[2]], bbox_values[[3]], bbox_values[[4]]
@@ -607,7 +659,14 @@ app_server <- function(input, output, session) {
   output$opportunities_map <- leaflet::renderLeaflet({
     points <- current_points()
     bbox <- sf::st_bbox(points)
-    sites <- all_opportunity_sites()
+    point_categories <- state$categories[points$id]
+    points$opportunity_color <- vapply(point_categories, function(categories) {
+      selected <- intersect(names(opportunity_type_colors), categories)
+      if (length(selected) == 0L) "#98a5b3" else opportunity_type_colors[[selected[[1L]]]]
+    }, character(1))
+    points$opportunity_radius <- vapply(point_categories, function(categories) {
+      if (length(intersect(names(opportunity_type_colors), categories)) == 0L) 6 else 9
+    }, numeric(1))
     map <- leaflet::leaflet() |>
       leaflet::addTiles(
         urlTemplate = "https://tiles.stadiamaps.com/tiles/alidade_smooth/{z}/{x}/{y}{r}.png",
@@ -616,34 +675,24 @@ app_server <- function(input, output, session) {
       ) |>
       leaflet::addPolygons(
         data = buildings$polygons,
-        color = "#8b98a8", weight = 1, fillColor = "#d7e0e9",
-        fillOpacity = 0.2, popup = ~name
+        color = "#485d73", weight = 2, opacity = 0.98,
+        fillColor = "#c1cedb", fillOpacity = 0.32, popup = ~name
       ) |>
       leaflet::addCircleMarkers(
-        data = points, radius = 3, color = "#526578",
-        fillColor = "#aebccc", fillOpacity = 0.6, weight = 1,
-        label = ~nome
+        data = points, layerId = ~id, radius = ~opportunity_radius,
+        color = "#263b50", fillColor = ~opportunity_color,
+        fillOpacity = 0.95, weight = 1.4, label = ~nome
       ) |>
       leaflet::fitBounds(bbox[["xmin"]], bbox[["ymin"]], bbox[["xmax"]], bbox[["ymax"]])
 
-    for (type in names(opportunity_type_labels)) {
-      type_sites <- sites[sites$tipo == type, , drop = FALSE]
-      if (nrow(type_sites) > 0L) {
-        map <- map |>
-          leaflet::addCircleMarkers(
-            data = type_sites, group = unname(opportunity_type_labels[[type]]),
-            radius = 9, color = "#ffffff", weight = 2,
-            fillColor = opportunity_type_colors[[type]], fillOpacity = 0.95,
-            label = ~nome, popup = ~paste0("<strong>", nome, "</strong>")
-          )
-      }
-    }
     map |>
       leaflet::addLegend(
         position = "bottomleft",
-        colors = unname(opportunity_type_colors[names(opportunity_type_labels)]),
-        labels = unname(opportunity_type_labels),
-        title = "Tipo de oportunidade",
+        colors = c("#98a5b3", unname(opportunity_type_colors[names(opportunity_type_labels)])),
+        labels = c(
+          "Sem oportunidade marcada", unname(opportunity_type_labels)
+        ),
+        title = "Edificações",
         opacity = 1
       )
   })

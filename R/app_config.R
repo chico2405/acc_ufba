@@ -39,6 +39,7 @@ choices_from_labels <- function(labels) {
 opportunity_definitions <- function() {
   c(
     edificacoes = "Edificações",
+    centro_convivencia = "Centros de convivência",
     ru = "Refeitórios",
     bibliotecas = "Bibliotecas"
   )

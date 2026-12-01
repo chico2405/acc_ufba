@@ -4,8 +4,10 @@ normalize_osm_text <- function(value) {
 }
 
 # Categorias iniciais. "edificio_aula" é aplicada a todas as edificações;
-# RU e biblioteca são categorias adicionais, não exclusivas.
+# as oportunidades são adicionais, cumulativas e editáveis na sessão.
 DEFAULT_BUILDING_CATEGORIES <- list(
+  # Categoria disponível por padrão, sem edificações pré-marcadas.
+  centro_convivencia = character(),
   ru = c(
     "PAC - Pavilhao de Aulas do Canela",
     "Faculdade de Filosofia e Ciencias Humanas da UFBA",
@@ -62,6 +64,9 @@ apply_building_categories <- function(points, categories) {
   points$bibliotecas <- as.integer(vapply(
     category_sets, function(value) "biblioteca" %in% value, logical(1)
   ))
+  points$centro_convivencia <- as.integer(vapply(
+    category_sets, function(value) "centro_convivencia" %in% value, logical(1)
+  ))
   points
 }
 
@@ -72,6 +77,7 @@ building_choices <- function(points) {
 building_popup_html <- function(points) {
   category_labels <- c(
     edificio_aula = "Edifício de aula",
+    centro_convivencia = "Centro de convivência",
     ru = "Restaurante universitário",
     biblioteca = "Biblioteca"
   )
@@ -141,6 +147,7 @@ as_r5_locations <- function(
     lat = points$lat,
     edificacoes = 1L,
     edificio_aula = as.integer(points$edificio_aula == 1L),
+    centro_convivencia = as.integer(points$centro_convivencia == 1L),
     ru = as.integer(points$ru == 1L & points$id %in% selected_ru_ids),
     bibliotecas = as.integer(
       points$bibliotecas == 1L & points$id %in% selected_library_ids

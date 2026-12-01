@@ -9,11 +9,6 @@ build_v0_ui <- function(config = v0_config, buildings = NULL) {
     as.character(config$cutoffs), paste(config$cutoffs, "minutos")
   )
   opportunity_choices <- choices_from_labels(opportunity_definitions())
-  opportunity_location_choices <- c(
-    "Centro de convivência" = "centro_convivencia",
-    "Refeitório universitário" = "ru",
-    "Biblioteca" = "biblioteca"
-  )
   initial_mode <- if ("transit" %in% modes) "transit" else modes[[1L]]
 
   shinydashboard::dashboardPage(
@@ -97,6 +92,9 @@ build_v0_ui <- function(config = v0_config, buildings = NULL) {
           .metrics-stale { color: #9b4b00; font-weight: 600; }
           .metrics-empty { padding: 18px; border: 1px solid #d7e2ee; border-radius: 6px; background: #fff; color: #35485f; }
           .opportunity-help { padding: 12px 14px; border-radius: 6px; background: #eaf1f9; color: #213a59; margin-bottom: 12px; }
+          .opportunity-list-section { background: #fff; border: 1px solid #d7e2ee; border-radius: 6px; margin: 10px 0; padding: 12px 16px; }
+          .opportunity-building-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px solid #edf1f5; }
+          .opportunity-building-edit { border: 1px solid #2677a8; border-radius: 4px; padding: 4px 10px; color: #1c5c83; background: white; }
           .metric-detail-trigger { border: 0; padding: 2px 5px; background: transparent; color: #1f5da8; cursor: pointer; font: inherit; }
           .metric-detail-trigger:hover, .metric-detail-trigger:focus { text-decoration: underline; color: #123054; }
           .metric-detail-trigger:disabled { color: #68778a; cursor: default; text-decoration: none; }
@@ -110,6 +108,9 @@ build_v0_ui <- function(config = v0_config, buildings = NULL) {
             }
             var $ = window.jQuery;
             window.ufbaCategoryState = window.ufbaCategoryState || {};
+            window.Shiny.addCustomMessageHandler('resetBuildingCategoryState', function(payload) {
+              if (window.ufbaCategoryState) delete window.ufbaCategoryState[payload.id];
+            });
 
             $(document).on('change', '.building-category-checkbox', function() {
               var checkbox = this;
@@ -125,6 +126,13 @@ build_v0_ui <- function(config = v0_config, buildings = NULL) {
               window.ufbaCategoryState[id][category] = checkbox.checked;
               window.Shiny.setInputValue('building_category_change', {
                 id: id, category: category, checked: checkbox.checked,
+                nonce: Date.now() + Math.random()
+              }, {priority: 'event'});
+            });
+
+            $(document).on('click', '.opportunity-building-edit', function() {
+              window.Shiny.setInputValue('opportunity_building_edit', {
+                id: this.getAttribute('data-building-id'),
                 nonce: Date.now() + Math.random()
               }, {priority: 'event'});
             });
@@ -199,24 +207,19 @@ build_v0_ui <- function(config = v0_config, buildings = NULL) {
           shiny::h3("Cobertura das oportunidades"),
           shiny::div(
             class = "opportunity-help",
-            "Escolha o tipo de oportunidade e clique no mapa para adicionar um local. A cobertura considera locais existentes e adicionados nesta sessão, usando o modo de viagem selecionado e a partida de terça-feira às 10:40."
+            "Clique no ponto de uma edificação para abrir a janela de categorias. Marque todos os tipos de oportunidade presentes; uma edificação pode ter mais de um. As alterações valem só nesta sessão. A cobertura usa o modo selecionado e a partida de terça-feira às 10:40."
           ),
-          shiny::selectInput(
-            "opportunity_type", "Tipo do novo local",
-            choices = opportunity_location_choices,
-            selected = unname(opportunity_location_choices[[1L]])
-          ),
-          shiny::actionButton("clear_custom_opportunities", "Remover locais adicionados"),
           shiny::textOutput("opportunities_status"),
           shinydashboard::box(
-            title = "Clique no mapa para adicionar oportunidades",
+            title = "Edificações do campus · clique em um ponto para editar",
             width = 12, status = "primary", solidHeader = TRUE,
             leaflet::leafletOutput("opportunities_map", height = "58vh")
           ),
           shinydashboard::box(
-            title = "Edificações alcançáveis",
+            title = "Edificações alcançáveis por oportunidade",
             width = 12, status = "primary", solidHeader = TRUE,
-            shiny::tableOutput("opportunity_coverage")
+            shiny::tableOutput("opportunity_coverage"),
+            shiny::uiOutput("opportunity_building_list")
           )
         )
       )
